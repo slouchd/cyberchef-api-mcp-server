@@ -29,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The pinned version gates merges, latest is an early warning
-        cyberchef: ["11.7.0", "latest"]
+        # The version pinned in docker/cyberchef-server.Dockerfile gates merges, latest is an early warning
+        cyberchef: ["pinned", "latest"]
     continue-on-error: ${{ matrix.cyberchef == 'latest' }}
     steps:
       - uses: actions/checkout@v7
@@ -38,7 +38,8 @@ jobs:
       - name: Start CyberChef-server
         run: |
           docker build -f docker/cyberchef-server.Dockerfile \
-            --build-arg CYBERCHEF_VERSION=${{ matrix.cyberchef }} -t cyberchef-server docker
+            ${{ matrix.cyberchef == 'latest' && '--build-arg CYBERCHEF_VERSION=latest' || '' }} \
+            -t cyberchef-server docker
           docker run -d --name cyberchef-server -p 3000:3000 cyberchef-server
           for _ in $(seq 1 30); do
             curl -sf http://localhost:3000/health && exit 0
@@ -53,3 +54,21 @@ jobs:
       - name: CyberChef-server logs
         if: failure()
         run: docker logs cyberchef-server
+
+  cyberchef-release:
+    name: CyberChef release check
+    # Only on the weekly run (or by hand), so a new CyberChef release does not fail unrelated pull requests
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the operations snapshot with the latest CyberChef release
+        run: |
+          snapshot=$(jq -r .cyberchef_version cyberchef_api_mcp_server/operations.json)
+          latest=$(npm view cyberchef version)
+          echo "Operations snapshot: CyberChef $snapshot, latest release: CyberChef $latest"
+          if [ "$snapshot" != "$latest" ]; then
+            echo "::error::CyberChef $latest has been released but the operations snapshot is for $snapshot," \
+              "update it as described under 'Updating the operations snapshot' in the README"
+            exit 1
+          fi

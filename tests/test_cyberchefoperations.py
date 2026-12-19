@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import re
+from pathlib import Path
+
 import pytest
 
 from cyberchef_api_mcp_server.cyberchefoperations import CyberChefOperations, OperationArgumentError, normalise
@@ -14,6 +17,14 @@ def test_snapshot_lists_only_operations_the_api_can_run():
     for unsupported in ("Fork", "Merge", "Jump", "Label", "Argon2", "PEM to JWK"):
         assert unsupported not in cyberchef_ops.operations
         assert all(unsupported not in ops for ops in cyberchef_ops.categories.values())
+
+
+def test_snapshot_matches_the_pinned_cyberchef_server():
+    # CI's integration tests run against the version pinned in this Dockerfile
+    dockerfile = Path(__file__).resolve().parent.parent / "docker" / "cyberchef-server.Dockerfile"
+    pinned = re.search(r"^ARG CYBERCHEF_VERSION=(\S+)$", dockerfile.read_text(), re.MULTILINE).group(1)
+
+    assert pinned == cyberchef_ops.cyberchef_version
 
 
 def test_get_all_categories():

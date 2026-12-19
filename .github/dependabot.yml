@@ -1,0 +1,19 @@
+# Docker base images are left out: the builder and runtime images in the Dockerfile must share a Python version, and
+# separate bumps would break the copied virtual environment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]

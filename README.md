@@ -118,7 +118,7 @@ uv run pytest -m integration
 
 🔄 Updating the operations snapshot
 ---
-Operation details come from a snapshot of CyberChef's operations, which leaves out the operations the CyberChef API cannot run. To update it for a new CyberChef release, regenerate it, bump `CYBERCHEF_VERSION` in `docker/cyberchef-server.Dockerfile` and the pinned version in `.github/workflows/ci.yml`, then run the integration tests, which bake every operation against a live API
+Operation details come from a snapshot of CyberChef's operations, which leaves out the operations the CyberChef API cannot run. CI's weekly run fails its CyberChef release check when a newer CyberChef is released. To update the snapshot, regenerate it and set `CYBERCHEF_VERSION` in `docker/cyberchef-server.Dockerfile` to the same version (a unit test checks they match), then run the integration tests, which bake every operation against a live API
 
 ```bash
 uv run python scripts/update_operations.py <cyberchef-version>
