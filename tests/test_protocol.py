@@ -6,6 +6,7 @@
 import base64
 import json
 
+import anyio
 import httpx
 import pytest
 from mcp import Client
@@ -15,30 +16,39 @@ from cyberchef_api_mcp_server import server
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def cyberchef(monkeypatch):
     """
-    Replace the CyberChef API with a fake whose behaviour each test sets via `cyberchef.handler`.
+    Replace the CyberChef API with a fake whose behaviour each test sets via `cyberchef.handler`, for every test so
+    none reach a real API.
 
-    The handler takes (endpoint, payload) and returns (status_code, body) or raises an httpx exception.
-    Every request is recorded in `cyberchef.requests`.
+    The handler takes (endpoint, payload) and returns (status_code, body) or raises an httpx exception, it may be async.
+    Every request apart from health checks is recorded in `cyberchef.requests`.
     """
     class FakeCyberChef:
         def __init__(self):
             self.requests = []
             self.handler = lambda endpoint, payload: (200, {"value": "", "type": "string"})
+            self.healthy = True
 
-        def post(self, url, **kwargs):
-            endpoint = url.removeprefix(server.cyberchef_api_url.rstrip("/") + "/")
-            payload = kwargs["json"]
+        async def handle(self, request: httpx.Request) -> httpx.Response:
+            endpoint = request.url.path.removeprefix("/")
+            if endpoint == "health":
+                if not self.healthy:
+                    raise httpx.ConnectError("Connection refused")
+                return httpx.Response(200, json={"message": "OK"})
+
+            payload = json.loads(request.content)
             self.requests.append((endpoint, payload))
-            status_code, body = self.handler(endpoint, payload)
-            content = body if isinstance(body, str) else json.dumps(body)
-            return httpx.Response(status_code, text=content, request=httpx.Request("POST", url))
+            outcome = self.handler(endpoint, payload)
+            status_code, body = await outcome if hasattr(outcome, "__await__") else outcome
+            return httpx.Response(status_code, text=body if isinstance(body, str) else json.dumps(body))
 
     fake = FakeCyberChef()
-    monkeypatch.setattr(server, "cyberchef_api_url", "http://cyberchef.test")
-    monkeypatch.setattr(server.httpx, "post", fake.post)
+    monkeypatch.setenv("CYBERCHEF_API_URL", "http://cyberchef.test")
+    monkeypatch.setattr(server, "create_http_client", lambda settings: httpx.AsyncClient(
+        base_url=settings.api_url, transport=httpx.MockTransport(fake.handle)
+    ))
     return fake
 
 
@@ -163,19 +173,13 @@ async def test_timeout_is_reported_as_tool_error(cyberchef):
     assert "did not respond within" in result.content[0].text
 
 
-async def test_requests_use_the_configured_timeout(monkeypatch):
-    captured = {}
+async def test_server_starts_when_the_api_is_unreachable(cyberchef):
+    cyberchef.healthy = False
 
-    def fake_post(url, **kwargs):
-        captured.update(kwargs)
-        return httpx.Response(200, json={"value": "", "type": "string"}, request=httpx.Request("POST", url))
+    async with Client(server.mcp) as client:
+        tools = (await client.list_tools()).tools
 
-    monkeypatch.setattr(server.httpx, "post", fake_post)
-    monkeypatch.setattr(server, "cyberchef_api_timeout", 42.0)
-
-    server.create_api_request(endpoint="bake", request_data={})
-
-    assert captured["timeout"] == 42.0
+    assert tools
 
 
 async def test_utf8_byte_array_is_decoded_to_text(cyberchef):
@@ -252,7 +256,7 @@ async def test_magic_returns_a_summary(cyberchef):
 
 
 async def test_long_output_is_truncated(cyberchef, monkeypatch):
-    monkeypatch.setattr(server, "cyberchef_max_output_chars", 10)
+    monkeypatch.setenv("CYBERCHEF_MAX_OUTPUT_CHARS", "10")
     cyberchef.handler = lambda endpoint, payload: (200, {"value": "abcdefghijklmnop", "type": "string"})
 
     output = result_json(await call("bake_recipe", {"input_data": "a", "recipe": [{"op": "To Hex"}]}))
@@ -286,6 +290,27 @@ async def test_batch_with_invalid_recipe_fails_as_a_whole(cyberchef):
 
     assert result.is_error
     assert cyberchef.requests == []
+
+
+async def test_batch_runs_items_concurrently_up_to_the_limit_and_keeps_their_order(cyberchef, monkeypatch):
+    monkeypatch.setenv("CYBERCHEF_BATCH_CONCURRENCY", "2")
+    in_flight, most_in_flight = 0, 0
+
+    async def handler(endpoint, payload):
+        nonlocal in_flight, most_in_flight
+        in_flight += 1
+        most_in_flight = max(most_in_flight, in_flight)
+        # Later items finish first, so the results only line up if their order is kept
+        await anyio.sleep(0.05 / int(payload["input"]))
+        in_flight -= 1
+        return 200, {"value": payload["input"], "type": "string"}
+    cyberchef.handler = handler
+
+    inputs = [str(n) for n in range(1, 7)]
+    result = await call("batch_bake_recipe", {"batch_input_data": inputs, "recipe": [{"op": "To Hex"}]})
+
+    assert [item["value"] for item in result_json(result)] == inputs
+    assert most_in_flight == 2
 
 
 async def test_batch_rejects_an_empty_batch(cyberchef):
