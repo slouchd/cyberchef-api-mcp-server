@@ -24,7 +24,8 @@ PACKAGE_URL = "https://registry.npmjs.org/cyberchef/-/cyberchef-{version}.tgz"
 SNAPSHOT_PATH = Path(__file__).resolve().parent.parent / "cyberchef_api_mcp_server" / "operations.json"
 
 # Operations that take down the CyberChef API server when run, which no file in the package reveals. Found by baking
-# every operation against CyberChef 11.7.0 on CyberChef-server f3c248f (see tests/integration), recheck on updates.
+# every operation against CyberChef 11.7.0 on CyberChef-server f3c248f, recheck on updates by running
+# tests/integration/test_snapshot_operations.py.
 CRASHING_OPERATIONS = {
     "Argon2": "running it crashes the CyberChef API server (its WebAssembly fails to load under Node)",
     "Argon2 compare": "running it crashes the CyberChef API server (its WebAssembly fails to load under Node)",

@@ -12,27 +12,94 @@ This model context protocol (MCP) server interfaces with the [CyberChef Server](
 - `get_cyberchef_operations_categories`: __resource__ - gets the Cyber Chef categories for additional context / selection of the correct operations
 - `get_cyberchef_operation_by_category`: __resource__ - gets list of Cyber Chef operations for a selected category
 
-Operation details come from a snapshot of CyberChef's operations, which leaves out the operations the CyberChef API cannot run. To update it for a new CyberChef release, run the following and then the integration tests, which bake every operation against a live API
+Recipe arguments can be given by name, e.g. `{"op": "To Hex", "args": {"Delimiter": "Colon"}}`, and arguments that take a format as well as a value, such as keys, are given as `{"option": "UTF8", "string": "my key"}`. Binary output is returned base64 encoded, and long output is truncated with a note on how to see the rest.
+
+🍳 CyberChef API
+---
+The server needs a running [CyberChef Server](https://github.com/gchq/CyberChef-server) API. To run one locally, pinned to the version this server is tested against
 
 ```bash
-uv run python scripts/update_operations.py <cyberchef-version>
+docker build -f docker/cyberchef-server.Dockerfile -t cyberchef-server docker
+docker run --rm -d -p 3000:3000 cyberchef-server
 ```
 
 📝 Usage
 ---
-Start the server using the default stdio transport and specifying an environment variable pointing to a CyberChef API
+Start the server using the default stdio transport and specifying an environment variable pointing to a CyberChef API, straight from GitHub with [uv](https://docs.astral.sh/uv/)
 
 ```bash
-CYBERCHEF_API_URL="your-cyberchef-api-url" uv run cyberchef_api_mcp_server
+CYBERCHEF_API_URL="http://localhost:3000" uvx --from git+https://github.com/slouchd/cyberchef-api-mcp-server cyberchef-api-mcp-server
+```
+
+Or from a clone of this repository
+
+```bash
+CYBERCHEF_API_URL="http://localhost:3000" uv run cyberchef-api-mcp-server
+```
+
+To serve MCP over HTTP instead, at `http://127.0.0.1:8000/mcp`, add `--transport streamable-http` (and `--host`/`--port` to change where). The HTTP endpoint has no authentication, so only expose it where you trust everyone who can reach it.
+
+⚙️ Configuration
+---
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `CYBERCHEF_API_URL` | `http://localhost:3000` | Base URL of the CyberChef API, a path prefix is fine |
+| `CYBERCHEF_API_TIMEOUT` | `60` | Seconds to wait for the CyberChef API, intensive magic operations can take a while |
+| `CYBERCHEF_MAX_OUTPUT_CHARS` | `20000` | Longest output to return, longer output is truncated so it does not flood the model's context |
+| `CYBERCHEF_BATCH_CONCURRENCY` | `4` | Most batch items baked at once |
+
+📚 Client Configuration
+---
+Claude Code
+
+```bash
+claude mcp add cyberchef -e CYBERCHEF_API_URL=http://localhost:3000 -- uvx --from git+https://github.com/slouchd/cyberchef-api-mcp-server cyberchef-api-mcp-server
+```
+
+Claude Desktop, and other clients that use the same `mcpServers` configuration
+
+```json
+{
+  "mcpServers": {
+    "CyberChef API MCP Server": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/slouchd/cyberchef-api-mcp-server",
+        "cyberchef-api-mcp-server"
+      ],
+      "env": {
+        "CYBERCHEF_API_URL": "http://localhost:3000"
+      }
+    }
+  }
+}
+```
+
+To run a clone instead, use `"command": "uv"` with `"args": ["--directory", "/absolute/path/to/cyberchef-api-mcp-server", "run", "cyberchef-api-mcp-server"]`.
+
+🐳 Docker
+---
+Build the image, then have your client run it over stdio. Inside a container `localhost` is the container itself, so point it at a CyberChef API on your machine with `host.docker.internal`
+
+```bash
+docker build -t cyberchef-api-mcp-server .
+docker run -i --rm -e CYBERCHEF_API_URL=http://host.docker.internal:3000 cyberchef-api-mcp-server
+```
+
+Or run the server over HTTP alongside its own CyberChef API, at `http://localhost:8000/mcp`
+
+```bash
+docker compose up -d
+claude mcp add --transport http cyberchef http://localhost:8000/mcp
 ```
 
 🧑‍💻Usage (Development)
 ---
-Start the server and test it with the MCP inspector
+Start the server and test it with the [MCP inspector](https://github.com/modelcontextprotocol/inspector)
 
 ```bash
-uv add "mcp[cli]"
-mcp dev server.py
+npx @modelcontextprotocol/inspector uv run cyberchef-api-mcp-server
 ```
 
 🧪 Testing
@@ -43,48 +110,27 @@ Unit tests need no network or CyberChef API
 uv run pytest
 ```
 
-Integration tests run against a live CyberChef API, this image pins the CyberChef-server commit and CyberChef version that CI uses
+Integration tests run against a live CyberChef API, started as shown under CyberChef API above, which pins the CyberChef-server commit and CyberChef version that CI uses
 
 ```bash
-docker build -f tests/integration/cyberchef-server.Dockerfile -t cyberchef-server tests/integration
-docker run --rm -d -p 3000:3000 cyberchef-server
 uv run pytest -m integration
 ```
 
-📚 Client Configuration
+🔄 Updating the operations snapshot
 ---
-The following commands will generate a client configuration file, the location will depend on your operating system
+Operation details come from a snapshot of CyberChef's operations, which leaves out the operations the CyberChef API cannot run. To update it for a new CyberChef release, regenerate it, bump `CYBERCHEF_VERSION` in `docker/cyberchef-server.Dockerfile` and the pinned version in `.github/workflows/ci.yml`, then run the integration tests, which bake every operation against a live API
 
 ```bash
-uv add "mcp[cli]"
-mcp install server.py --name "CyberChef API MCP Server"
+uv run python scripts/update_operations.py <cyberchef-version>
 ```
 
-> [!TIP]
-> After running the above command you can then tweak the client configuration to include the environment variable for the CyberChef API URL
-
-```json
-{
- "mcpServers": {
-   "CyberChef API MCP Server": {
-     "command": "uv",
-     "args": [
-       "run",
-       "--with",
-       "mcp[cli]",
-       "--directory",
-       "cyberchef-api-mcp-server/cyberchef_api_mcp_server/",
-       "mcp",
-       "run",
-       "server.py"
-     ],
-     "env": {
-       "CYBERCHEF_API_URL": "your-cyberchef-api-url"
-     }
-   }
- }
-}
-```
+⚠️ Known CyberChef Server issues
+---
+These are in CyberChef Server or CyberChef itself, the server works around them
+- The `/batch/bake` endpoint fails for every input, and an input whose operation throws crashes the CyberChef Server process, so `batch_bake_recipe` bakes each input through `/bake`
+- `Argon2` and `Argon2 compare` crash the CyberChef Server process, so they are refused
+- The API looks operations up by their class names, so a few only work by those names (handled for you), and asking for `PEM to JWK` runs `JWK to PEM`, so it is refused
+- Errors that are not CyberChef's own validation errors come back as a bare `500 Internal Server Error`, usually because the input does not suit an operation
 
 🔍 Demo
 ---

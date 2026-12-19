@@ -3,7 +3,7 @@
 
 """
 Run the tools through the MCP protocol against a live CyberChef API at CYBERCHEF_API_URL (default
-http://localhost:3000), see cyberchef-server.Dockerfile for a pinned server to test against.
+http://localhost:3000), see docker/cyberchef-server.Dockerfile for a pinned server to test against.
 
     uv run pytest -m integration
 """
@@ -31,7 +31,7 @@ def live_api():
         check_api_is_up()
     except httpx.HTTPError as http_exc:
         pytest.fail(
-            f"No CyberChef API at {CYBERCHEF_API_URL} ({http_exc}), see tests/integration/cyberchef-server.Dockerfile"
+            f"No CyberChef API at {CYBERCHEF_API_URL} ({http_exc}), see docker/cyberchef-server.Dockerfile"
         )
 
 

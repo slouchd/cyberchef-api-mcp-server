@@ -37,8 +37,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Start CyberChef-server
         run: |
-          docker build -f tests/integration/cyberchef-server.Dockerfile \
-            --build-arg CYBERCHEF_VERSION=${{ matrix.cyberchef }} -t cyberchef-server tests/integration
+          docker build -f docker/cyberchef-server.Dockerfile \
+            --build-arg CYBERCHEF_VERSION=${{ matrix.cyberchef }} -t cyberchef-server docker
           docker run -d --name cyberchef-server -p 3000:3000 cyberchef-server
           for _ in $(seq 1 30); do
             curl -sf http://localhost:3000/health && exit 0

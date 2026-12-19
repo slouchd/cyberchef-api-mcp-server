@@ -1,31 +1,23 @@
-# First, build the application in the `/app` directory.
-# See `Dockerfile` for details.
+# Build the server's virtual environment with uv, then copy it into a slim image without uv
 FROM ghcr.io/astral-sh/uv:python3.11-bookworm-slim AS builder
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
-
-# Disable Python downloads, because we want to use the system interpreter
-# across both images. If using a managed Python version, it needs to be
-# copied from the build image into the final image; see `standalone.Dockerfile`
-# for an example.
-ENV UV_PYTHON_DOWNLOADS=0
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 
 WORKDIR /app
+# Install the dependencies first, so changing the code does not reinstall them
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --frozen --no-install-project --no-dev
-ADD . /app
+COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
-# Then, use a final image without uv
 FROM python:3.11-slim-bookworm
 
-# Copy the application from the builder
-COPY --from=builder --chown=app:app /app /app
-
-# Place executables in the environment at the front of the path
+RUN groupadd --system app && useradd --system --gid app --no-create-home app
+COPY --from=builder --chown=app:app /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
+USER app
 
-# Run the MCP server
-CMD ["cyberchef-api-mcp-server"]
+# stdio by default, pass e.g. `--transport streamable-http --host 0.0.0.0` to serve HTTP
+ENTRYPOINT ["cyberchef-api-mcp-server"]

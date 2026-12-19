@@ -1,16 +1,21 @@
 [project]
 name = "cyberchef-api-mcp-server"
-version = "0.1.0"
-description = "MCP server that has the ability to interact with the CyberChef server RESTful API"
+version = "0.2.0"
+description = "MCP server that runs CyberChef operations through the CyberChef Server API"
 readme = "README.md"
 requires-python = ">=3.11"
-keywords = ["mcp", "llm", "cyberchef", "cyber", "web", "fetch"]
+keywords = ["mcp", "llm", "cyberchef", "cyber", "encoding", "decoding"]
 license = { text = "MIT"}
 dependencies = [
     "anyio>=4.5",
     "httpx>=0.28.1",
     "mcp>=2.4.0,<3",
 ]
+
+[project.urls]
+Repository = "https://github.com/slouchd/cyberchef-api-mcp-server"
+Issues = "https://github.com/slouchd/cyberchef-api-mcp-server/issues"
+Changelog = "https://github.com/slouchd/cyberchef-api-mcp-server/blob/main/CHANGELOG.md"
 
 [project.scripts]
 cyberchef-api-mcp-server = "cyberchef_api_mcp_server.server:main"
