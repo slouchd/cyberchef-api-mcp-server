@@ -6,6 +6,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "⬆️"
     groups:
       actions:
         patterns: ["*"]
@@ -14,6 +16,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "⬆️"
     groups:
       python:
         patterns: ["*"]

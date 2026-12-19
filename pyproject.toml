@@ -6,10 +6,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 keywords = ["mcp", "llm", "cyberchef", "cyber", "encoding", "decoding"]
 license = { text = "MIT"}
+# Capped at the next major version (httpx's 1.0 is its next breaking release): installs from git resolve these afresh
+# rather than from uv.lock, so a new major release only reaches users after a Dependabot PR has passed CI
 dependencies = [
-    "anyio>=4.5",
-    "httpx>=0.28.1",
+    "anyio>=4.9,<5",
+    "httpx>=0.29,<1",
     "mcp>=2.4.0,<3",
+    "pydantic>=2.12,<3",
 ]
 
 [project.urls]
