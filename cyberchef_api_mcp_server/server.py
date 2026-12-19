@@ -1,42 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os
+import anyio
 import httpx
 import logging
+import argparse
+from dataclasses import dataclass
 from typing import Annotated
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from pydantic import BaseModel, Field
 from mcp_types import ToolAnnotations
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from cyberchef_api_mcp_server.config import Settings
 from cyberchef_api_mcp_server.cyberchefoperations import CyberChefOperations, OperationArgumentError
 from cyberchef_api_mcp_server.results import shape_bake_result, summarise_magic_result
 
 log = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO)
-
-# Create an MCP server
-mcp = MCPServer(
-    "CyberChef API MCP Server",
-    instructions=(
-        "Runs CyberChef operations (encoding, decoding, encryption, hashing, compression, data extraction and more) "
-        "through a CyberChef API. To build a recipe, find operations with search_operations, look up their arguments "
-        "with get_operation_details, then run it with bake_recipe. When it is unclear how data is encoded, start with "
-        "perform_magic_operation; each of its results includes a recipe that bake_recipe accepts."
-    ),
-)
-
-# Determine the CyberChef API URL
-cyberchef_api_url = os.getenv("CYBERCHEF_API_URL")
-if cyberchef_api_url is None:
-    log.warning("There is no environment variable CYBERCHEF_API_URL defaulting to http://localhost:3000/")
-    cyberchef_api_url = "http://localhost:3000/"
-
-# Seconds to wait for the CyberChef API, intensive magic operations can take a while
-cyberchef_api_timeout = float(os.getenv("CYBERCHEF_API_TIMEOUT", "60"))
-
-# Longest output value to return, longer output is truncated so it does not flood the model's context
-cyberchef_max_output_chars = int(os.getenv("CYBERCHEF_MAX_OUTPUT_CHARS", "20000"))
 
 EMPTY_INPUT_ERROR = (
     "Input data must not be empty, the CyberChef API rejects empty input. Operations that generate data "
@@ -62,52 +43,99 @@ class CyberChefRecipeOperation(BaseModel):
     )
 
 
-def create_api_request(endpoint: str, request_data: dict) -> dict:
-    """
-    Send a POST request to one of the CyberChef API endpoints to process request data and retrieve the response
+def create_http_client(settings: Settings) -> httpx.AsyncClient:
+    """Create the HTTP client for the CyberChef API, shared by every tool call while the server runs"""
+    return httpx.AsyncClient(
+        base_url=settings.api_url,
+        timeout=settings.timeout,
+        headers={"Accept": "application/json", "Content-Type": "application/json"},
+    )
 
-    :param endpoint: API endpoint to retrieve data from
-    :param request_data: data to send with the POST request
-    :return: dict object of response data
-    :raises ToolError: if the request fails, with CyberChef's own error message when it gives one
-    """
-    api_url = f"{cyberchef_api_url.rstrip('/')}/{endpoint.lstrip('/')}"
-    request_headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json"
-    }
 
-    try:
-        log.info(f"Attempting to send POST request to {api_url}")
-        response = httpx.post(
-            url=api_url,
-            headers=request_headers,
-            json=request_data,
-            timeout=cyberchef_api_timeout
-        )
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as status_exc:
-        # CyberChef puts the useful explanation (e.g. an unknown operation name) in the response body
-        status_code = status_exc.response.status_code
-        detail = status_exc.response.text.strip() or status_exc.response.reason_phrase
-        if status_code >= 500:
-            # CyberChef only reports its own validation errors, anything else is a bare 500
-            detail += (
-                ". CyberChef failed without saying why, usually because the input is not in the form an operation "
-                "expects (e.g. Gunzip on data that is not gzip compressed) or an argument value is invalid"
+@dataclass
+class CyberChefAPI:
+    """The CyberChef API the tools call, with the settings the server started with"""
+    settings: Settings
+    client: httpx.AsyncClient
+
+    async def post(self, endpoint: str, request_data: dict) -> dict:
+        """
+        Send a POST request to one of the CyberChef API endpoints to process request data and retrieve the response
+
+        :param endpoint: API endpoint to retrieve data from
+        :param request_data: data to send with the POST request
+        :return: dict object of response data
+        :raises ToolError: if the request fails, with CyberChef's own error message when it gives one
+        """
+        api_url = f"{self.settings.api_url}/{endpoint.lstrip('/')}"
+        try:
+            log.debug(f"Attempting to send POST request to {api_url}")
+            response = await self.client.post(endpoint.lstrip("/"), json=request_data)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as status_exc:
+            # CyberChef puts the useful explanation (e.g. an unknown operation name) in the response body
+            status_code = status_exc.response.status_code
+            detail = status_exc.response.text.strip() or status_exc.response.reason_phrase
+            if status_code >= 500:
+                # CyberChef only reports its own validation errors, anything else is a bare 500
+                detail += (
+                    ". CyberChef failed without saying why, usually because the input is not in the form an "
+                    "operation expects (e.g. Gunzip on data that is not gzip compressed) or an argument value is "
+                    "invalid"
+                )
+            log.error(f"CyberChef API returned HTTP {status_code} for {api_url} - {detail}")
+            raise ToolError(f"CyberChef API error (HTTP {status_code}): {detail}") from status_exc
+        except httpx.TimeoutException as timeout_exc:
+            log.error(f"HTTP POST request to {api_url} timed out after {self.settings.timeout}s - {timeout_exc}")
+            raise ToolError(
+                f"CyberChef API did not respond within {self.settings.timeout} seconds, "
+                f"try a smaller input or less intensive options"
+            ) from timeout_exc
+        except httpx.RequestError as req_exc:
+            log.error(f"Exception raised during HTTP POST request to {api_url} - {req_exc}")
+            raise ToolError(f"Could not reach the CyberChef API at {api_url} - {req_exc}") from req_exc
+
+    async def check_health(self) -> bool:
+        """Check the CyberChef API is reachable, logging a warning rather than failing when it is not"""
+        try:
+            response = await self.client.get("health")
+            response.raise_for_status()
+        except httpx.HTTPError as http_exc:
+            log.warning(
+                f"The CyberChef API at {self.settings.api_url} is not reachable ({http_exc!r}), "
+                f"tools that run recipes will fail until it is. Set CYBERCHEF_API_URL to change where it is."
             )
-        log.error(f"CyberChef API returned HTTP {status_code} for {api_url} - {detail}")
-        raise ToolError(f"CyberChef API error (HTTP {status_code}): {detail}") from status_exc
-    except httpx.TimeoutException as timeout_exc:
-        log.error(f"HTTP POST request to {api_url} timed out after {cyberchef_api_timeout}s - {timeout_exc}")
-        raise ToolError(
-            f"CyberChef API did not respond within {cyberchef_api_timeout} seconds, "
-            f"try a smaller input or less intensive options"
-        ) from timeout_exc
-    except httpx.RequestError as req_exc:
-        log.error(f"Exception raised during HTTP POST request to {api_url} - {req_exc}")
-        raise ToolError(f"Could not reach the CyberChef API at {api_url} - {req_exc}") from req_exc
+            return False
+        log.info(f"Using the CyberChef API at {self.settings.api_url}")
+        return True
+
+
+@asynccontextmanager
+async def lifespan(server: MCPServer) -> AsyncIterator[CyberChefAPI]:
+    """Read the settings and open the CyberChef API client for as long as the server runs"""
+    settings = Settings.from_env()
+    async with create_http_client(settings) as client:
+        api = CyberChefAPI(settings=settings, client=client)
+        await api.check_health()
+        yield api
+
+
+def cyberchef_api(ctx: Context) -> CyberChefAPI:
+    return ctx.request_context.lifespan_context
+
+
+# Create an MCP server
+mcp = MCPServer(
+    "CyberChef API MCP Server",
+    instructions=(
+        "Runs CyberChef operations (encoding, decoding, encryption, hashing, compression, data extraction and more) "
+        "through a CyberChef API. To build a recipe, find operations with search_operations, look up their arguments "
+        "with get_operation_details, then run it with bake_recipe. When it is unclear how data is encoded, start with "
+        "perform_magic_operation; each of its results includes a recipe that bake_recipe accepts."
+    ),
+    lifespan=lifespan,
+)
 
 
 def prepare_recipe(recipe: list[CyberChefRecipeOperation]) -> list[dict]:
@@ -139,10 +167,11 @@ def prepare_recipe(recipe: list[CyberChefRecipeOperation]) -> list[dict]:
     return prepared
 
 
-def bake(input_data: str, recipe: list[dict]) -> dict:
+async def bake(api: CyberChefAPI, input_data: str, recipe: list[dict]) -> dict:
     """
     Bake a prepared recipe through the CyberChef API, returning a JSON friendly result
 
+    :param api: the CyberChef API to bake with
     :param input_data: the data in which to perform the recipe operation(s) on
     :param recipe: operations from prepare_recipe to 'bake'/execute on the input data
     :return: dict with the baked 'value' and its 'type', see shape_bake_result
@@ -152,17 +181,15 @@ def bake(input_data: str, recipe: list[dict]) -> dict:
 
     request_data = {"input": input_data, "recipe": recipe}
     try:
-        response_data = create_api_request(endpoint="bake", request_data=request_data)
+        response_data = await api.post(endpoint="bake", request_data=request_data)
 
         # The API serialises ArrayBuffer results as an empty object, so ask for the bytes instead
         if response_data.get("type") == "ArrayBuffer":
-            response_data = create_api_request(
-                endpoint="bake", request_data={**request_data, "outputType": "byteArray"}
-            )
+            response_data = await api.post(endpoint="bake", request_data={**request_data, "outputType": "byteArray"})
     except ToolError as tool_exc:
         raise ToolError(f"{tool_exc}{suggest_for_unknown_operations(str(tool_exc), recipe)}") from tool_exc
 
-    return shape_bake_result(response_data, max_chars=cyberchef_max_output_chars)
+    return shape_bake_result(response_data, max_chars=api.settings.max_output_chars)
 
 
 def suggest_for_unknown_operations(error_message: str, recipe: list[dict]) -> str:
@@ -250,11 +277,12 @@ def get_operation_details(
 
 
 @mcp.tool(annotations=READ_ONLY)
-def bake_recipe(
+async def bake_recipe(
         input_data: Annotated[str, Field(description="The data to run the recipe on")],
         recipe: Annotated[list[CyberChefRecipeOperation], Field(
             min_length=1, description="Operations to apply to the data, in order"
-        )]
+        )],
+        ctx: Context
 ) -> dict:
     """
     Bake (execute) a CyberChef recipe, a list of operations applied in order, on the input data and return the result.
@@ -267,35 +295,44 @@ def bake_recipe(
     Output that is binary rather than text is returned base64 encoded, start a recipe with 'From Base64' to use it.
     Long output is truncated, with a note on how to see the rest.
     """
-    return bake(input_data=input_data, recipe=prepare_recipe(recipe))
+    return await bake(cyberchef_api(ctx), input_data=input_data, recipe=prepare_recipe(recipe))
 
 
 @mcp.tool(annotations=READ_ONLY)
-def batch_bake_recipe(
+async def batch_bake_recipe(
         batch_input_data: Annotated[list[str], Field(min_length=1, description="The pieces of data to run it on")],
         recipe: Annotated[list[CyberChefRecipeOperation], Field(
             min_length=1, description="Operations to apply to each piece of data, in order, as for bake_recipe"
-        )]
+        )],
+        ctx: Context
 ) -> list[dict]:
     """
     Bake (execute) the same CyberChef recipe on several pieces of data. Each result has 'success', and either the
     'value' and 'type' as bake_recipe returns them or the 'error' for that piece of data.
     """
+    api = cyberchef_api(ctx)
     prepared_recipe = prepare_recipe(recipe)
+    results = [None] * len(batch_input_data)
+    limiter = anyio.CapacityLimiter(api.settings.batch_concurrency)
 
     # Each item is baked on its own, the API's batch endpoint is unreliable and a failing item can crash it
-    results = []
-    for input_data in batch_input_data:
-        try:
-            results.append({"success": True, **bake(input_data=input_data, recipe=prepared_recipe)})
-        except ToolError as tool_exc:
-            results.append({"success": False, "error": str(tool_exc)})
+    async def bake_item(position: int, input_data: str):
+        async with limiter:
+            try:
+                results[position] = {"success": True, **await bake(api, input_data=input_data, recipe=prepared_recipe)}
+            except ToolError as tool_exc:
+                results[position] = {"success": False, "error": str(tool_exc)}
+
+    async with anyio.create_task_group() as task_group:
+        for position, input_data in enumerate(batch_input_data):
+            task_group.start_soon(bake_item, position, input_data)
 
     return results
 
 
 @mcp.tool(annotations=READ_ONLY)
-def perform_magic_operation(
+async def perform_magic_operation(
+        ctx: Context,
         input_data: Annotated[str, Field(description="The data to analyse")],
         depth: Annotated[int, Field(
             ge=0, le=10,
@@ -326,14 +363,35 @@ def perform_magic_operation(
         # full argument names (e.g. 'Crib (known plaintext string or regex)')
         "args": [depth, intensive_mode, extensive_language_support, crib_str]
     }
-    response_data = create_api_request(endpoint="magic", request_data=request_data)
+    response_data = await cyberchef_api(ctx).post(endpoint="magic", request_data=request_data)
     return summarise_magic_result(response_data, max_results=max_results)
 
 
-def main():
+def main(argv: list[str] | None = None):
     """Initialize and run the server"""
-    log.info("Starting the CyberChef MCP server")
-    mcp.run(transport="stdio")
+    parser = argparse.ArgumentParser(
+        prog="cyberchef-api-mcp-server",
+        description="MCP server for the CyberChef API. Configure it with the CYBERCHEF_* environment variables, "
+                    "see the README.",
+    )
+    parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio",
+                        help="stdio for a client that launches the server (default), streamable-http to serve HTTP")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to serve HTTP on (default 127.0.0.1), there is no authentication")
+    parser.add_argument("--port", type=int, default=8000, help="port to serve HTTP on (default 8000)")
+    args = parser.parse_args(argv)
+
+    # Report bad settings before starting, the lifespan reads them again when the server starts
+    try:
+        Settings.from_env()
+    except ValueError as settings_exc:
+        parser.error(str(settings_exc))
+
+    log.info(f"Starting the CyberChef MCP server ({args.transport})")
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(transport="streamable-http", host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
