@@ -13,7 +13,8 @@
 - `--transport streamable-http` with `--host` and `--port`, a `compose.yaml` that runs it with its own CyberChef API.
 - `CYBERCHEF_API_TIMEOUT`, `CYBERCHEF_MAX_OUTPUT_CHARS` and `CYBERCHEF_BATCH_CONCURRENCY` settings.
 - CI: lint, unit tests, and integration tests against a pinned and the latest CyberChef, including baking every
-  operation in the snapshot.
+  operation in the snapshot. A weekly check fails when a newer CyberChef is released, and Dependabot keeps GitHub
+  Actions and Python dependencies up to date.
 
 ### Changed
 - Requires the MCP Python SDK 2.x (`FastMCP` became `MCPServer`). The old unbounded `mcp>=1.6.0` let unlocked installs
@@ -32,3 +33,4 @@
 - Operations whose API names differ from their shown names (e.g. `Pseudo-Random Prime Generator`) work, and operations
   the API cannot run, or that crash it, are refused with a reason.
 - Empty input is refused with guidance instead of an unexplained error.
+- The server reports its version to clients, it was empty.
