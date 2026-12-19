@@ -5,6 +5,7 @@ import anyio
 import httpx
 import logging
 import argparse
+from importlib.metadata import version
 from dataclasses import dataclass
 from typing import Annotated
 from contextlib import asynccontextmanager
@@ -128,6 +129,7 @@ def cyberchef_api(ctx: Context) -> CyberChefAPI:
 # Create an MCP server
 mcp = MCPServer(
     "CyberChef API MCP Server",
+    version=version("cyberchef-api-mcp-server"),
     instructions=(
         "Runs CyberChef operations (encoding, decoding, encryption, hashing, compression, data extraction and more) "
         "through a CyberChef API. To build a recipe, find operations with search_operations, look up their arguments "
