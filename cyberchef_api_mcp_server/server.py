@@ -6,14 +6,15 @@ import httpx
 import logging
 from typing import Optional
 from pydantic import BaseModel
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from cyberchef_api_mcp_server.cyberchefoperations import CyberChefOperations
 
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
 # Create an MCP server
-mcp = FastMCP("CyberChef API MCP Server")
+mcp = MCPServer("CyberChef API MCP Server")
 
 # Determine the CyberChef API URL
 cyberchef_api_url = os.getenv("CYBERCHEF_API_URL")
@@ -28,13 +29,14 @@ class CyberChefRecipeOperation(BaseModel):
     args: Optional[list] = None
 
 
-def create_api_request(endpoint: str, request_data: dict) -> dict:
+def create_api_request(endpoint: str, request_data: dict) -> dict | list:
     """
     Send a POST request to one of the CyberChef API endpoints to process request data and retrieve the response
 
     :param endpoint: API endpoint to retrieve data from
     :param request_data: data to send with the POST request
-    :return: dict object of response data
+    :return: response data, a list for batch endpoints
+    :raises ToolError: if CyberChef rejects the request, so the model sees CyberChef's own error message
     """
     api_url = f"{cyberchef_api_url.rstrip('/')}/{endpoint.lstrip('/')}"
     request_headers = {
@@ -51,6 +53,11 @@ def create_api_request(endpoint: str, request_data: dict) -> dict:
         )
         response.raise_for_status()
         return response.json()
+    except httpx.HTTPStatusError as status_exc:
+        # CyberChef puts the useful explanation (e.g. an unknown operation name) in the response body
+        detail = status_exc.response.text.strip() or status_exc.response.reason_phrase
+        log.error(f"CyberChef API returned HTTP {status_exc.response.status_code} for {api_url} - {detail}")
+        raise ToolError(f"CyberChef API error (HTTP {status_exc.response.status_code}): {detail}") from status_exc
     except httpx.RequestError as req_exc:
         log.error(f"Exception raised during HTTP POST request to {api_url} - {req_exc}")
         return {"error": f"Exception raised during HTTP POST request to {api_url} - {req_exc}"}
@@ -102,7 +109,7 @@ def bake_recipe(input_data: str, recipe: list[CyberChefRecipeOperation]) -> dict
 
 
 @mcp.tool()
-def batch_bake_recipe(batch_input_data: list[str], recipe: list[CyberChefRecipeOperation]) -> dict:
+def batch_bake_recipe(batch_input_data: list[str], recipe: list[CyberChefRecipeOperation]) -> list | dict:
     """
     Bake (execute) a recipe (a list of operations) in order to derive an outcome from a batch of input data
 

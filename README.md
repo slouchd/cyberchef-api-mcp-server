@@ -76,7 +76,7 @@ Here is a basic prompt being solved using the MCP server tools:
 - [CyberChef](https://github.com/gchq/CyberChef)
 - [CyberChef Server](https://github.com/gchq/CyberChef-server)
 - [Model Context Protocol](https://github.com/modelcontextprotocol)
-- [FastMCP](https://github.com/jlowin/fastmcp)
+- [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
 
 🪪 License
 ---
