@@ -101,3 +101,31 @@ def test_perform_magic_operation_honours_crib():
 
     assert perform_magic_operation(input_data=flag, crib_str="flag")["value"]
     assert perform_magic_operation(input_data=flag, crib_str="no such plaintext")["value"] == []
+
+
+def test_named_toggle_string_args_round_trip():
+    # The recipe from issue #1, which failed when the model had to guess argument positions and formats. The issue's
+    # IV is 8 bytes, which CyberChef rejects with a bare 500, so this uses a 16 byte one
+    key = {"option": "UTF8", "string": "1234567890000000"}
+    iv = {"option": "Hex", "string": "12345678900000000000000000000000"}
+    encrypted = bake_recipe(input_data="- . ... -", recipe=[
+        CyberChefRecipeOperation(op="From Morse Code"),
+        CyberChefRecipeOperation(op="AES Encrypt", args={"key": key, "iv": iv, "mode": "CBC", "output": "Hex"}),
+    ])
+
+    decrypted = bake_recipe(input_data=encrypted["value"], recipe=[
+        CyberChefRecipeOperation(op="AES Decrypt", args={"key": key, "iv": iv, "mode": "CBC", "input": "Hex"}),
+    ])
+
+    assert decrypted["value"] == "TEST"
+
+
+def test_operation_whose_api_name_differs_runs_by_its_shown_name():
+    result = bake_recipe(input_data=" ", recipe=[CyberChefRecipeOperation(op="Pseudo-Random Prime Generator")])
+
+    assert int(result["value"]) > 1
+
+
+def test_shadowed_operation_is_refused_rather_than_running_the_wrong_one():
+    with pytest.raises(ToolError, match="runs 'JWK to PEM'"):
+        bake_recipe(input_data="-----BEGIN PUBLIC KEY-----", recipe=[CyberChefRecipeOperation(op="PEM to JWK")])

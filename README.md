@@ -4,11 +4,19 @@ This model context protocol (MCP) server interfaces with the [CyberChef Server](
 
 🧰 Available Tools and Resources
 ---
-- `get_cyberchef_operations_categories`: __resource__ - gets updated Cyber Chef categories for additional context / selection of the correct operations
-- `get_cyberchef_operation_by_category`: __resource__ - gets list of Cyber Chef operations for a selected category
-- `bake_recipe`: __tool__ - bake (execute) a recipe (a list of operations) in order to derive an outcome from the input data
+- `search_operations`: __tool__ - find CyberChef operations by name or description, or list the categories
+- `get_operation_details`: __tool__ - get an operation's description and each argument's name, type, default and options, so recipes can be built without guessing
+- `bake_recipe`: __tool__ - bake (execute) a recipe (a list of operations) in order to derive an outcome from the input data, with arguments given by name or by position
 - `batch_bake_recipe`: __tool__ - bake (execute) a recipe (a list of operations) in order to derive an outcome from a batch of input data
 - `perform_magic_operation`: __tool__ - perform CyberChef's magic operation which is designed to automatically detect how your data is encoded and which operations can be used to decode it
+- `get_cyberchef_operations_categories`: __resource__ - gets the Cyber Chef categories for additional context / selection of the correct operations
+- `get_cyberchef_operation_by_category`: __resource__ - gets list of Cyber Chef operations for a selected category
+
+Operation details come from a snapshot of CyberChef's operations, which leaves out the operations the CyberChef API cannot run. To update it for a new CyberChef release, run the following and then the integration tests, which bake every operation against a live API
+
+```bash
+uv run python scripts/update_operations.py <cyberchef-version>
+```
 
 📝 Usage
 ---

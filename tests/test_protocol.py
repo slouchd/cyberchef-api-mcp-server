@@ -9,9 +9,8 @@ import json
 import httpx
 import pytest
 from mcp import Client
-from mcp.shared.exceptions import MCPError
 
-from cyberchef_api_mcp_server import cyberchefoperations, server
+from cyberchef_api_mcp_server import server
 
 pytestmark = pytest.mark.anyio
 
@@ -60,7 +59,9 @@ async def test_lists_tools_and_resources():
         resources = [str(resource.uri) for resource in (await client.list_resources()).resources]
         templates = [template.uri_template for template in (await client.list_resource_templates()).resource_templates]
 
-    assert tools == {"bake_recipe", "batch_bake_recipe", "perform_magic_operation"}
+    assert tools == {
+        "search_operations", "get_operation_details", "bake_recipe", "batch_bake_recipe", "perform_magic_operation"
+    }
     assert resources == ["data://cyberchef-operations-categories"]
     assert templates == ["data://cyberchef-operations-by-category/{category}"]
 
@@ -75,22 +76,69 @@ async def test_bake_recipe_returns_value(cyberchef):
     assert cyberchef.requests == [("bake", {"input": "dGVzdA==", "recipe": [{"op": "From Base64", "args": None}]})]
 
 
-async def test_cyberchef_error_message_reaches_the_model(cyberchef):
+async def test_cyberchef_error_message_reaches_the_model_with_suggestions(cyberchef):
     cyberchef.handler = lambda endpoint, payload: (400, "Couldn't find an operation with name 'From Hexx'.")
 
     result = await call("bake_recipe", {"input_data": "abc", "recipe": [{"op": "From Hexx"}]})
 
     assert result.is_error
     assert "Couldn't find an operation with name 'From Hexx'." in result.content[0].text
+    assert "did you mean 'From Hex'" in result.content[0].text
 
 
-async def test_server_error_hints_at_unsupported_operations(cyberchef):
-    cyberchef.handler = lambda endpoint, payload: (500, "Internal Server Error")
+async def test_operations_missing_from_the_snapshot_are_still_sent(cyberchef):
+    # The API may run a newer CyberChef than the snapshot
+    await call("bake_recipe", {"input_data": "abc", "recipe": [{"op": "Brand New Operation", "args": {"Level": 3}}]})
 
-    result = await call("bake_recipe", {"input_data": "a", "recipe": [{"op": "Fork"}]})
+    assert cyberchef.requests == [
+        ("bake", {"input": "abc", "recipe": [{"op": "Brand New Operation", "args": {"Level": 3}}]})
+    ]
+
+
+async def test_recipe_uses_canonical_names_and_exact_argument_names(cyberchef):
+    await call("bake_recipe", {"input_data": "abc", "recipe": [{"op": "to hex", "args": {"delimiter": "Colon"}}]})
+
+    assert cyberchef.requests == [
+        ("bake", {"input": "abc", "recipe": [{"op": "To Hex", "args": {"Delimiter": "Colon"}}]})
+    ]
+
+
+async def test_recipe_uses_the_name_the_api_knows_an_operation_by(cyberchef):
+    await call("bake_recipe", {"input_data": " ", "recipe": [{"op": "Pseudo-Random Prime Generator"}]})
+
+    assert cyberchef.requests[0][1]["recipe"] == [{"op": "GeneratePrime", "args": None}]
+
+
+@pytest.mark.parametrize("operation, reason", [
+    ("Fork", "leaves it out"),
+    ("Argon2", "crashes"),
+    ("PEM to JWK", "runs 'JWK to PEM'"),
+])
+async def test_unsupported_operations_are_rejected_without_calling_the_api(cyberchef, operation, reason):
+    result = await call("bake_recipe", {"input_data": "a", "recipe": [{"op": operation}]})
 
     assert result.is_error
-    assert "Fork" in result.content[0].text
+    assert reason in result.content[0].text
+    assert cyberchef.requests == []
+
+
+async def test_invalid_arguments_are_rejected_without_calling_the_api(cyberchef):
+    result = await call(
+        "bake_recipe", {"input_data": "a", "recipe": [{"op": "AES Encrypt", "args": {"Key": "secret"}}]}
+    )
+
+    assert result.is_error
+    assert "needs its format" in result.content[0].text
+    assert cyberchef.requests == []
+
+
+async def test_server_error_suggests_unsuitable_input(cyberchef):
+    cyberchef.handler = lambda endpoint, payload: (500, "Internal Server Error")
+
+    result = await call("bake_recipe", {"input_data": "not gzip", "recipe": [{"op": "Gunzip"}]})
+
+    assert result.is_error
+    assert "input is not in the form an operation expects" in result.content[0].text
 
 
 async def test_unreachable_api_is_reported_as_tool_error(cyberchef):
@@ -209,6 +257,13 @@ async def test_batch_bakes_each_item_and_reports_failures_individually(cyberchef
     assert [endpoint for endpoint, _ in cyberchef.requests] == ["bake", "bake"]
 
 
+async def test_batch_with_invalid_recipe_fails_as_a_whole(cyberchef):
+    result = await call("batch_bake_recipe", {"batch_input_data": ["a", "b"], "recipe": [{"op": "Fork"}]})
+
+    assert result.is_error
+    assert cyberchef.requests == []
+
+
 async def test_batch_rejects_an_empty_batch(cyberchef):
     result = await call("batch_bake_recipe", {"batch_input_data": [], "recipe": [{"op": "To Hex"}]})
 
@@ -216,29 +271,43 @@ async def test_batch_rejects_an_empty_batch(cyberchef):
     assert cyberchef.requests == []
 
 
-async def test_operations_by_category_resource_accepts_encoded_category(monkeypatch):
-    categories = [
-        {"name": "Encryption / Encoding", "ops": ["AES Encrypt", "AES Decrypt"]},
-        {"name": "Hashing", "ops": ["MD5"]},
-    ]
+async def test_search_operations():
+    result = result_json(await call("search_operations", {"query": "base64"}))
 
-    def fake_get(url, **kwargs):
-        return httpx.Response(200, json=categories, request=httpx.Request("GET", url))
+    assert result["operations"][0]["name"] in ("From Base64", "To Base64")
 
-    monkeypatch.setattr(cyberchefoperations.httpx, "get", fake_get)
 
+async def test_search_operations_without_filters_lists_categories():
+    result = result_json(await call("search_operations", {}))
+
+    assert result["categories"]["Hashing"] > 0
+
+
+async def test_search_operations_unknown_category():
+    result = await call("search_operations", {"category": "Not A Category"})
+
+    assert result.is_error
+    assert "Data format" in result.content[0].text
+
+
+async def test_get_operation_details():
+    result = result_json(await call("get_operation_details", {"names": ["aes decrypt", "From Hexx", "Fork"]}))
+
+    assert [op["name"] for op in result["operations"]] == ["AES Decrypt"]
+    assert result["not_found"][0]["name"] == "From Hexx"
+    assert result["not_found"][0]["did_you_mean"][0] == "From Hex"
+    assert "leaves it out" in result["not_found"][1]["reason"]
+
+
+async def test_operations_by_category_resource_accepts_encoded_category():
     async with Client(server.mcp) as client:
         result = await client.read_resource("data://cyberchef-operations-by-category/Encryption%20%2F%20Encoding")
 
-    assert json.loads(result.contents[0].text) == ["AES Encrypt", "AES Decrypt"]
+    assert "AES Encrypt" in json.loads(result.contents[0].text)
 
 
-async def test_categories_resource_reports_fetch_failure(monkeypatch):
-    def fake_get(url, **kwargs):
-        return httpx.Response(503, request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(cyberchefoperations.httpx, "get", fake_get)
-
+async def test_categories_resource():
     async with Client(server.mcp) as client:
-        with pytest.raises(MCPError, match="Could not fetch the CyberChef categories"):
-            await client.read_resource("data://cyberchef-operations-categories")
+        result = await client.read_resource("data://cyberchef-operations-categories")
+
+    assert "Data format" in json.loads(result.contents[0].text)
