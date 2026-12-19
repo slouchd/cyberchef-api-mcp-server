@@ -27,6 +27,22 @@ uv add "mcp[cli]"
 mcp dev server.py
 ```
 
+🧪 Testing
+---
+Unit tests need no network or CyberChef API
+
+```bash
+uv run pytest
+```
+
+Integration tests run against a live CyberChef API, this image pins the CyberChef-server commit and CyberChef version that CI uses
+
+```bash
+docker build -f tests/integration/cyberchef-server.Dockerfile -t cyberchef-server tests/integration
+docker run --rm -d -p 3000:3000 cyberchef-server
+uv run pytest -m integration
+```
+
 📚 Client Configuration
 ---
 The following commands will generate a client configuration file, the location will depend on your operating system

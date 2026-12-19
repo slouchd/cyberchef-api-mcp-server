@@ -17,11 +17,6 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
-@pytest.fixture
 def cyberchef(monkeypatch):
     """
     Replace the CyberChef API with a fake whose behaviour each test sets via `cyberchef.handler`.
@@ -201,7 +196,9 @@ async def test_batch_bakes_each_item_and_reports_failures_individually(cyberchef
         return 200, {"value": "test", "type": "string"}
     cyberchef.handler = handler
 
-    result = await call("batch_bake_recipe", {"batch_input_data": ["dGVzdA==", "zz"], "recipe": [{"op": "From Base64"}]})
+    result = await call(
+        "batch_bake_recipe", {"batch_input_data": ["dGVzdA==", "zz"], "recipe": [{"op": "From Base64"}]}
+    )
 
     assert not result.is_error
     assert result_json(result) == [
