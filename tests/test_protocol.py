@@ -5,6 +5,7 @@
 
 import base64
 import json
+from importlib.metadata import version
 
 import anyio
 import httpx
@@ -61,6 +62,11 @@ def result_json(result) -> dict | list:
     if len(result.content) == 1:
         return json.loads(result.content[0].text)
     return [json.loads(block.text) for block in result.content]
+
+
+async def test_reports_the_package_version():
+    async with Client(server.mcp) as client:
+        assert client.server_info.version == version("cyberchef-api-mcp-server")
 
 
 async def test_lists_tools_and_resources():
