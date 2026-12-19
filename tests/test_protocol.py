@@ -237,6 +237,30 @@ async def test_magic_sends_positional_args(cyberchef):
     assert cyberchef.requests == [("magic", {"input": "ZmxhZw==", "args": [4, True, True, "flag"]})]
 
 
+async def test_magic_returns_a_summary(cyberchef):
+    result = {
+        "recipe": [{"op": "From Base64", "args": []}], "data": "flag{test}", "isUTF8": True, "entropy": 3.0,
+        "useful": True, "languageScores": [{"lang": "en", "score": 1.0, "probability": 0}] * 40, "matchingOps": [],
+    }
+    cyberchef.handler = lambda endpoint, payload: (200, {"value": [result] * 8, "type": 6})
+
+    output = result_json(await call("perform_magic_operation", {"input_data": "ZmxhZ3t0ZXN0fQ==", "max_results": 2}))
+
+    assert output["total_results"] == 8
+    assert [summary["data"] for summary in output["results"]] == ["flag{test}", "flag{test}"]
+    assert "languageScores" not in output["results"][0]
+
+
+async def test_long_output_is_truncated(cyberchef, monkeypatch):
+    monkeypatch.setattr(server, "cyberchef_max_output_chars", 10)
+    cyberchef.handler = lambda endpoint, payload: (200, {"value": "abcdefghijklmnop", "type": "string"})
+
+    output = result_json(await call("bake_recipe", {"input_data": "a", "recipe": [{"op": "To Hex"}]}))
+
+    assert output["value"] == "abcdefghij"
+    assert output["truncated"] is True
+
+
 async def test_batch_bakes_each_item_and_reports_failures_individually(cyberchef):
     def handler(endpoint, payload):
         if payload["input"] == "zz":

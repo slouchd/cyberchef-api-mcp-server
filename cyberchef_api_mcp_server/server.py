@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 
 import os
-import base64
 import httpx
 import logging
 from typing import Annotated
@@ -11,6 +10,7 @@ from mcp_types import ToolAnnotations
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from cyberchef_api_mcp_server.cyberchefoperations import CyberChefOperations, OperationArgumentError
+from cyberchef_api_mcp_server.results import shape_bake_result, summarise_magic_result
 
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -34,6 +34,9 @@ if cyberchef_api_url is None:
 
 # Seconds to wait for the CyberChef API, intensive magic operations can take a while
 cyberchef_api_timeout = float(os.getenv("CYBERCHEF_API_TIMEOUT", "60"))
+
+# Longest output value to return, longer output is truncated so it does not flood the model's context
+cyberchef_max_output_chars = int(os.getenv("CYBERCHEF_MAX_OUTPUT_CHARS", "20000"))
 
 EMPTY_INPUT_ERROR = (
     "Input data must not be empty, the CyberChef API rejects empty input. Operations that generate data "
@@ -107,31 +110,6 @@ def create_api_request(endpoint: str, request_data: dict) -> dict:
         raise ToolError(f"Could not reach the CyberChef API at {api_url} - {req_exc}") from req_exc
 
 
-def decode_byte_array(response_data: dict) -> dict:
-    """
-    Convert a byteArray result into text when it is valid UTF-8, otherwise into base64
-
-    :param response_data: a bake result with 'value' and 'type' keys
-    :return: the bake result with a JSON friendly value
-    """
-    if response_data.get("type") != "byteArray":
-        return response_data
-
-    raw_bytes = bytes(response_data["value"])
-    try:
-        return {"value": raw_bytes.decode("utf-8"), "type": "string"}
-    except UnicodeDecodeError:
-        return {
-            "value": base64.b64encode(raw_bytes).decode("ascii"),
-            "type": "byteArray",
-            "encoding": "base64",
-            "note": (
-                "The output is binary data that is not valid UTF-8, so the value is base64 encoded. "
-                "To use it as input to another recipe, start that recipe with a 'From Base64' operation."
-            )
-        }
-
-
 def prepare_recipe(recipe: list[CyberChefRecipeOperation]) -> list[dict]:
     """
     Check a recipe against the known operations and convert it into the form the CyberChef API accepts
@@ -167,7 +145,7 @@ def bake(input_data: str, recipe: list[dict]) -> dict:
 
     :param input_data: the data in which to perform the recipe operation(s) on
     :param recipe: operations from prepare_recipe to 'bake'/execute on the input data
-    :return: dict with the baked 'value' and its 'type'
+    :return: dict with the baked 'value' and its 'type', see shape_bake_result
     """
     if input_data == "":
         raise ToolError(EMPTY_INPUT_ERROR)
@@ -184,7 +162,7 @@ def bake(input_data: str, recipe: list[dict]) -> dict:
     except ToolError as tool_exc:
         raise ToolError(f"{tool_exc}{suggest_for_unknown_operations(str(tool_exc), recipe)}") from tool_exc
 
-    return decode_byte_array(response_data)
+    return shape_bake_result(response_data, max_chars=cyberchef_max_output_chars)
 
 
 def suggest_for_unknown_operations(error_message: str, recipe: list[dict]) -> str:
@@ -287,6 +265,7 @@ def bake_recipe(
     Use get_operation_details to see an operation's arguments.
 
     Output that is binary rather than text is returned base64 encoded, start a recipe with 'From Base64' to use it.
+    Long output is truncated, with a note on how to see the rest.
     """
     return bake(input_data=input_data, recipe=prepare_recipe(recipe))
 
@@ -330,11 +309,13 @@ def perform_magic_operation(
         )] = False,
         crib_str: Annotated[str, Field(
             description="Known plaintext string or regex, only results containing it are returned"
-        )] = ""
+        )] = "",
+        max_results: Annotated[int, Field(ge=1, le=20, description="The most results to return, best first")] = 5
 ) -> dict:
     """
-    Run CyberChef's Magic operation, which detects how data is encoded and which operations decode it. Each result has
-    the 'recipe' that produced its 'data', which can be passed to bake_recipe. Use it when the encoding is unknown.
+    Run CyberChef's Magic operation, which detects how data is encoded and which operations decode it. Use it when the
+    encoding is unknown. Each result has the 'recipe' that produced its 'data' (a preview), which can be passed to
+    bake_recipe to get the full output, and whether CyberChef judged it 'useful'.
     """
     if input_data == "":
         raise ToolError(EMPTY_INPUT_ERROR)
@@ -345,7 +326,8 @@ def perform_magic_operation(
         # full argument names (e.g. 'Crib (known plaintext string or regex)')
         "args": [depth, intensive_mode, extensive_language_support, crib_str]
     }
-    return create_api_request(endpoint="magic", request_data=request_data)
+    response_data = create_api_request(endpoint="magic", request_data=request_data)
+    return summarise_magic_result(response_data, max_results=max_results)
 
 
 def main():
