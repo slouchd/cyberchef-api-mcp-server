@@ -1,0 +1,27 @@
+# Runs the MCP server over HTTP at http://localhost:8000/mcp with its own pinned CyberChef-server.
+#
+#   docker compose up -d
+#
+# The MCP endpoint has no authentication, so it is only published on 127.0.0.1.
+services:
+  cyberchef-server:
+    build:
+      context: docker
+      dockerfile: cyberchef-server.Dockerfile
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+  cyberchef-mcp:
+    build: .
+    command: ["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      CYBERCHEF_API_URL: http://cyberchef-server:3000
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      cyberchef-server:
+        condition: service_healthy
+    restart: unless-stopped
