@@ -230,12 +230,27 @@ class CyberChefOperations:
 
     @staticmethod
     def _check_value(operation_name: str, arg: dict, value):
-        """Reject a plain string for an argument that needs a format, guessing the format silently gives wrong output"""
+        """
+        Reject or convert values that CyberChef would otherwise silently run with the wrong behaviour
+
+        A plain string for an argument that needs a format is rejected, guessing the format gives wrong output. A
+        number for an argument chosen from a list (e.g. SHA2's Size) becomes the matching option's string: CyberChef
+        compares options as strings, so {"Size": 256} would otherwise run SHA-256 with SHA-512's 160 rounds.
+        """
         if arg["type"] == "toggleString" and not (isinstance(value, dict) and {"option", "string"} <= value.keys()):
             raise OperationArgumentError(
                 f"'{arg['name']}' of '{operation_name}' needs its format as well as its value, pass "
                 f'{{"option": <format>, "string": <value>}} where the format is one of {arg["formats"]}, '
                 f'e.g. {{"option": "{arg["formats"][0]}", "string": "..."}}'
+            )
+        if arg["type"] in ("option", "argSelector", "editableOption") and isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            text = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+            # An editableOption takes any text, its options are only suggestions
+            if arg["type"] == "editableOption" or text in arg["options"]:
+                return text
+            raise OperationArgumentError(
+                f"'{arg['name']}' of '{operation_name}' must be one of {arg['options']}, got {value!r}"
             )
         return value
 

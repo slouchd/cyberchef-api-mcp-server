@@ -186,5 +186,33 @@ def test_prepare_args_toggle_string_with_format():
     assert cyberchef_ops.prepare_args("AES Encrypt", {"key": key}) == {"Key": key}
 
 
+@pytest.mark.parametrize("args, expected", [
+    ({"Size": 256}, {"Size": "256"}),
+    ({"size": 256.0}, {"Size": "256"}),
+    ([224, 64], ["224", 64]),
+])
+def test_prepare_args_numbers_for_options_become_the_option_string(args, expected):
+    # CyberChef compares SHA2's Size as a string, a number silently ran SHA-256 with 160 rounds
+    assert cyberchef_ops.prepare_args("SHA2", args) == expected
+
+
+def test_prepare_args_number_matching_no_option_lists_the_options():
+    with pytest.raises(OperationArgumentError, match=r"'Size' of 'SHA2' must be one of \['512', .*got 255"):
+        cyberchef_ops.prepare_args("SHA2", {"Size": 255})
+
+
+def test_prepare_args_numbers_for_editable_options_become_text():
+    operation, arg = next(
+        (name, arg) for name, operation in cyberchef_ops.operations.items()
+        for arg in operation["args"] if arg["type"] == "editableOption"
+    )
+
+    assert cyberchef_ops.prepare_args(operation, {arg["name"]: 7}) == {arg["name"]: "7"}
+
+
+def test_prepare_args_leaves_numbers_for_number_arguments_alone():
+    assert cyberchef_ops.prepare_args("To Hex", {"Bytes per line": 16}) == {"Bytes per line": 16}
+
+
 def test_prepare_args_none():
     assert cyberchef_ops.prepare_args("To Hex", None) is None

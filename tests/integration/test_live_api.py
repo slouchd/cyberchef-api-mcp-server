@@ -131,6 +131,17 @@ async def test_named_toggle_string_args_round_trip(run_tool):
     assert decrypted["value"] == "TEST"
 
 
+@pytest.mark.parametrize("args", [{"Size": 256}, {"Size": "256"}, [256]])
+async def test_numeric_option_args_give_the_right_digest(run_tool, args):
+    # A numeric Size silently ran SHA-256 with SHA-512's 160 rounds, found by the cybersouschef eval
+    digest = await run_tool("bake_recipe", {
+        "input_data": "cybersouschef eval 2026 - mise en place",
+        "recipe": [{"op": "SHA2", "args": args}],
+    })
+
+    assert digest["value"] == "7f39cf8b0803359bfb0ffcae48ad43df1016131b7ecbfc7ea39ba83c15b7cd2f"
+
+
 async def test_operation_whose_api_name_differs_runs_by_its_shown_name(run_tool):
     result = await run_tool("bake_recipe", {"input_data": " ", "recipe": [{"op": "Pseudo-Random Prime Generator"}]})
 

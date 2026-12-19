@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- A number given for an argument chosen from a list, e.g. SHA2's `{"Size": 256}`, silently gave wrong output because
+  CyberChef compares those options as strings (SHA2 ran SHA-256 with SHA-512's 160 rounds). Numbers now become the
+  matching option, and a number that matches no option is refused with the valid options.
+
 ## 0.2.0
 
 ### Added
