@@ -21,5 +21,17 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["cyberchef_api_mcp_server"]
 
-[tool.uv]
-dev-dependencies = ["pytest>=8.3.5"]
+[dependency-groups]
+dev = ["pytest>=8.3.5", "ruff>=0.17.8"]
+
+[tool.pytest.ini_options]
+# Integration tests need a live CyberChef API, run them with `pytest -m integration`
+addopts = "-m 'not integration'"
+markers = ["integration: needs a live CyberChef API at CYBERCHEF_API_URL (default http://localhost:3000)"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Bug-finding rules only, listed explicitly so new ruff defaults don't change CI
+select = ["E", "F", "W", "B"]
