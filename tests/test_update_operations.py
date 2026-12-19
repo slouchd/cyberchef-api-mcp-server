@@ -14,13 +14,6 @@ update_operations = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(update_operations)
 
 
-def test_html_to_text():
-    description = "Decodes data.<br><br><b>Key:</b> sizes<ul><li>16 bytes</li><li>32 bytes</li></ul>Use &amp; enjoy"
-
-    expected = "Decodes data.\n\nKey: sizes\n- 16 bytes\n- 32 bytes\nUse & enjoy"
-    assert update_operations.html_to_text(description) == expected
-
-
 def test_describe_option_arg_drops_subheadings():
     arg = {"name": "Format", "type": "option", "value": ["[Common]", "Hex", "Base64", "[Other]", "Raw"]}
 

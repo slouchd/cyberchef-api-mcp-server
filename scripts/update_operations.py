@@ -11,13 +11,14 @@ default and options, so the model can build recipes without guessing argument po
 """
 
 import argparse
-import html
 import io
 import json
 import re
 import tarfile
 import urllib.request
 from pathlib import Path
+
+from cyberchef_api_mcp_server.results import html_to_text
 
 PACKAGE_URL = "https://registry.npmjs.org/cyberchef/-/cyberchef-{version}.tgz"
 SNAPSHOT_PATH = Path(__file__).resolve().parent.parent / "cyberchef_api_mcp_server" / "operations.json"
@@ -93,16 +94,6 @@ def resolve_api_names(files: dict) -> tuple[dict, dict]:
         else:
             unreachable[shown_name] = f"the CyberChef API runs '{first_match(class_name)[1]}' when asked for it"
     return api_names, unreachable
-
-
-def html_to_text(description: str) -> str:
-    """Convert CyberChef's HTML descriptions into plain text"""
-    text = re.sub(r"<br\s*/?>", "\n", description, flags=re.IGNORECASE)
-    text = re.sub(r"<li[^>]*>", "\n- ", text, flags=re.IGNORECASE)
-    text = re.sub(r"</(p|ul|ol|div|h\d|pre)>", "\n", text, flags=re.IGNORECASE)
-    text = html.unescape(re.sub(r"<[^>]+>", "", text))
-    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def describe_arg(arg: dict) -> dict:

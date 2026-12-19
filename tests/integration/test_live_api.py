@@ -7,6 +7,7 @@ Run the tools against a live CyberChef API, see cyberchef-server.Dockerfile for 
     uv run pytest -m integration
 """
 
+import json
 import os
 
 import httpx
@@ -93,14 +94,33 @@ def test_perform_magic_operation():
     test_input = "64 47 56 7a 64 41 3d 3d"
     recipe_response = perform_magic_operation(input_data=test_input)
 
-    assert "test" in [result["data"] for result in recipe_response["value"]]
+    assert "test" in [result["data"] for result in recipe_response["results"]]
 
 
 def test_perform_magic_operation_honours_crib():
     flag = "ZmxhZ3t0ZXN0fQ=="
 
-    assert perform_magic_operation(input_data=flag, crib_str="flag")["value"]
-    assert perform_magic_operation(input_data=flag, crib_str="no such plaintext")["value"] == []
+    assert perform_magic_operation(input_data=flag, crib_str="flag")["results"]
+    assert perform_magic_operation(input_data=flag, crib_str="no such plaintext")["results"] == []
+
+
+def test_perform_magic_operation_intensive_response_is_compact():
+    # The raw API response for this is around 480 KB, mostly per language scores
+    recipe_response = perform_magic_operation(input_data="U2FsdGVkX1" * 5, intensive_mode=True)
+
+    assert recipe_response["total_results"] > 5
+    assert len(json.dumps(recipe_response)) < 10_000
+
+
+def test_html_output_is_returned_as_text():
+    recipe_response = bake_recipe(
+        input_data="45 00 00 34 00 00 40 00 40 06 00 00 c0 a8 00 01 c0 a8 00 02",
+        recipe=[CyberChefRecipeOperation(op="Parse IPv4 header")]
+    )
+
+    assert recipe_response["type"] == "text"
+    assert "<" not in recipe_response["value"]
+    assert "Version | 4" in recipe_response["value"]
 
 
 def test_named_toggle_string_args_round_trip():
