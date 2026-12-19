@@ -17,7 +17,7 @@ def test_create_api_request_normalises_base_url(monkeypatch):
         def json(self):
             return {"ok": True}
 
-    def fake_post(url, headers, json):
+    def fake_post(url, **kwargs):
         captured["url"] = url
         return DummyResponse()
 

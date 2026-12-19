@@ -19,17 +19,20 @@ class CyberChefOperations:
             "Content-Type": "application/json"
         }
 
-    def get_all_data(self) -> dict:
-        """Get all categories and operations data from the Cyber Chef GitHub project"""
+    def get_all_data(self) -> list:
+        """
+        Get all categories and operations data from the Cyber Chef GitHub project
+
+        :raises httpx.HTTPError: if the data cannot be fetched
+        """
         try:
             # Get JSON file from GitHub repo
             response = httpx.get(url=self.ops_url, headers=self.request_headers)
             response.raise_for_status()
-            response_dict = response.json()
-            return response_dict
-        except httpx.RequestError as req_exc:
-            log.error(f"Exception raised during HTTP GET request to {self.ops_url} - {req_exc}")
-            log.warning("Continuing without grabbing updated CyberChef operations data...")
+            return response.json()
+        except httpx.HTTPError as http_exc:
+            log.error(f"Exception raised during HTTP GET request to {self.ops_url} - {http_exc}")
+            raise
 
     def get_all_categories(self) -> list:
         """Get a list of all categories that CyberChef groups the operations by"""
