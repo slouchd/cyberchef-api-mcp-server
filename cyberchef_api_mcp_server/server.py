@@ -11,7 +11,7 @@ from typing import Annotated
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from pydantic import BaseModel, Field
-from mcp_types import ToolAnnotations
+from mcp.types import ToolAnnotations
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from cyberchef_api_mcp_server.config import Settings
